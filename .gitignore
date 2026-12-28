@@ -1,0 +1,5 @@
+.env
+profile.json
+evals/results.json
+__pycache__/
+.DS_Store

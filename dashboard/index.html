@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Job Radar</title>
+<style>
+@font-face{font-family:Archivo Black;src:local("Archivo Black"),url(fonts/ArchivoBlack.ttf)}
+@font-face{font-family:DM Sans;src:url(fonts/DMSans.ttf);font-weight:100 1000}
+:root{--cream:#F6F0E2;--ink:#1B1B1F;--soft:#5d5a52;--line:#d9cfb8;--apply:#1F7A55;--check:#E0A100;--skip:#FF5A3C}
+*{box-sizing:border-box;margin:0}
+body{background:var(--cream);color:var(--ink);font:500 16px/1.4 "DM Sans",sans-serif;min-height:100vh;padding:28px 36px}
+h1{font:400 40px/1 "Archivo Black",sans-serif;letter-spacing:-1px}
+header{display:flex;align-items:center;gap:28px;flex-wrap:wrap}
+header p{color:var(--soft);flex:1;min-width:220px}
+button{font:700 16px "DM Sans";cursor:pointer;border:0;padding:0;color:inherit;background:none}
+button:focus-visible,a:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+#scan{background:var(--ink);color:#fff;padding:14px 24px;border-radius:12px}
+#scan:disabled{opacity:.6;cursor:default}
+main{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(340px,1fr);gap:36px;margin-top:22px}
+#radar{position:relative;aspect-ratio:1;width:100%;max-width:calc(100vh - 210px);min-width:280px;margin:auto}
+#radar svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+#sweep{position:absolute;inset:2%;border-radius:50%;opacity:0;background:conic-gradient(from 0deg,transparent 0 82%,rgba(31,122,85,.34));transition:opacity .4s}
+.scanning #sweep{opacity:1;animation:turn 3.2s linear infinite}
+@keyframes turn{to{transform:rotate(1turn)}}
+.dot{cursor:pointer;transform-box:fill-box;transform-origin:center;animation:pop .5s cubic-bezier(.2,1.6,.4,1)}
+@keyframes pop{from{transform:scale(0)}}
+.dot:focus-visible{outline:none;stroke:var(--ink);stroke-width:4}
+.zone{font:400 17px "Archivo Black";text-anchor:middle}
+#counts{display:flex;gap:12px;margin-bottom:18px}
+#counts button{flex:1;text-align:left;padding:14px 16px;border-radius:14px;color:#fff}
+#counts b{display:block;font:400 38px/1 "Archivo Black"}
+#counts [data-v=apply]{background:var(--apply)}#counts [data-v=check]{background:var(--check);color:var(--ink)}#counts [data-v=skip]{background:var(--skip);color:var(--ink)}
+#counts [aria-pressed=false]{opacity:.45}
+#list{display:grid;gap:10px;max-height:calc(100vh - 290px);overflow:auto;padding:4px 8px 4px 4px}
+.job{background:#fff;border-radius:14px;padding:14px 18px}
+.job.on{box-shadow:0 0 0 3px var(--ink)}
+.top{display:flex;justify-content:space-between;gap:14px;width:100%;text-align:left}
+.top strong{display:block;font-size:17px;line-height:1.25}.top small{color:var(--soft);font-size:14px;font-weight:500}
+.why{font-weight:700;margin-top:8px}.why[data-v=apply]{color:var(--apply)}
+.more{display:none;margin-top:10px;font-size:15px}.on .more{display:block}.on .why:not([data-v=apply]){display:none}
+.more li{margin:0 0 10px;list-style:none}.more ul{padding:0}
+q{display:block;color:var(--soft);margin-top:2px}
+.more a{color:var(--ink);font-weight:700}
+#stats{color:var(--soft);margin-top:14px;font-size:15px}
+.empty{padding:26px 0;color:var(--soft)}
+@media(max-width:900px){body{padding:20px}main{grid-template-columns:minmax(0,1fr)}#counts button{padding:12px}#list{max-height:none}#radar{max-width:560px}}
+@media(prefers-reduced-motion:reduce){.scanning #sweep,.dot{animation:none}}
+</style>
+<header><h1>Job Radar</h1><p id="status" aria-live="polite">Loading…</p><button id="scan">Scan new jobs</button></header>
+<main>
+  <section id="radar" aria-label="Jobs by fit"><div id="sweep"></div>
+    <svg viewBox="-500 -500 1000 1000"><g fill="none" stroke="#d9cfb8" stroke-width="3"><circle r="480"/><circle r="335"/><circle r="190"/></g>
+    <circle r="190" fill="#1F7A55" opacity=".1"/>
+    <text class="zone" y="-448" fill="#b93a20">SKIP</text><text class="zone" y="-303" fill="#8a6300">CHECK</text><text class="zone" y="-158" fill="#1F7A55">APPLY</text>
+    <g id="dots"></g></svg></section>
+  <section><div id="counts"></div><div id="list"></div><p id="stats"></p></section>
+</main>
+<script>
+const $ = (s) => document.querySelector(s), NAMES = { apply: 'Apply', check: 'Check first', skip: 'Skip' };
+const COLORS = { apply: '#1F7A55', check: '#E0A100', skip: '#FF5A3C' };
+let data = { jobs: [], stats: {} }, filter = null, open = null, scanUntil = 0, lastChange = 0;
+const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+const hash = (s) => { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.codePointAt(0), 16777619); h ^= h >>> 15; h = Math.imul(h, 2246822507); return ((h ^ h >>> 13) >>> 0) / 2 ** 32; };
+function place(job) {
+  const [near, far] = { apply: [30, 135], check: [215, 285], skip: [362, 428] }[job.verdict];
+  const a = hash(job.uid) * Math.PI * 2, r = job.verdict === 'apply' ? far - (far - near) * job.score / 100 : near + (far - near) * hash(job.uid + 'r');
+  return [Math.sin(a) * r, -Math.cos(a) * r];
+}
+function toggle(uid) { open = open === uid ? null : uid; draw(); if (open) $('.job.on')?.scrollIntoView({ block: 'nearest' }); }
+function draw() {
+  const { jobs, stats } = data, order = { apply: 0, check: 1, skip: 2 };
+  const seen = new Map([...$('#dots').children].map((d) => [d.dataset.uid, d]));
+  for (const j of jobs) {
+    let d = seen.get(j.uid); seen.delete(j.uid);
+    if (!d) {
+      d = document.createElementNS('http://www.w3.org/2000/svg', 'circle'); d.dataset.uid = j.uid; d.setAttribute('class', 'dot');
+      const [x, y] = place(j); d.setAttribute('cx', x); d.setAttribute('cy', y); d.setAttribute('fill', COLORS[j.verdict]);
+      d.setAttribute('tabindex', 0); d.setAttribute('role', 'button'); d.setAttribute('aria-label', `${NAMES[j.verdict]}: ${j.title}`);
+      d.onclick = () => { filter = null; toggle(j.uid); }; d.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); d.onclick(); } };
+      $('#dots').append(d);
+    }
+    d.setAttribute('r', j.uid === open ? 24 : j.verdict === 'apply' ? 17 : 12);
+    d.setAttribute('opacity', filter && filter !== j.verdict ? .15 : 1);
+    d.setAttribute('stroke', j.uid === open ? '#1B1B1F' : 'none'); d.setAttribute('stroke-width', 5);
+  }
+  seen.forEach((d) => d.remove());
+  $('#counts').replaceChildren(...Object.keys(NAMES).map((v) => {
+    const b = el('button', { onclick: () => { filter = filter === v ? null : v; draw(); } }, el('b', { textContent: jobs.filter((j) => j.verdict === v).length }), NAMES[v]);
+    b.dataset.v = v; b.setAttribute('aria-pressed', !filter || filter === v); return b;
+  }));
+  const shown = jobs.filter((j) => !filter || j.verdict === filter).sort((a, b) => order[a.verdict] - order[b.verdict] || b.score - a.score);
+  const scroll = $('#list').scrollTop;
+  $('#list').replaceChildren(...shown.map((j) => {
+    const pay = j.monthly_usd ? ` · up to $${j.monthly_usd.toLocaleString('en-US')}/month` : '';
+    const top = el('button', { className: 'top', onclick: () => toggle(j.uid) }, el('span', {}, el('strong', { textContent: j.title }), el('small', { textContent: `${j.company ?? ''}${pay}` })));
+    top.setAttribute('aria-expanded', j.uid === open);
+    const why = el('p', { className: 'why', textContent: j.reasons[0]?.label ?? `Matches ${j.matched.length} of ${j.matched.length + j.missing.length} key skills` }); why.dataset.v = j.verdict;
+    const items = j.reasons.map((r) => el('li', {}, el('b', { textContent: r.label }), ...(r.quote ? [el('q', { textContent: r.quote })] : [])));
+    if (j.matched.length) items.push(el('li', {}, el('b', { textContent: 'You have: ' }), j.matched.join(', ')));
+    if (j.missing.length) items.push(el('li', {}, el('b', { textContent: 'Missing: ' }), j.missing.join(', ')));
+    const link = el('a', { textContent: `Open on ${j.source}`, target: '_blank', rel: 'noopener' });
+    if (/^https:\/\//.test(j.url)) link.href = j.url;
+    return el('article', { className: `job${j.uid === open ? ' on' : ''}` }, top, why, el('div', { className: 'more' }, el('ul', {}, ...items), link));
+  }));
+  if (!shown.length) $('#list').append(el('p', { className: 'empty', textContent: jobs.length ? 'No jobs in this group.' : 'No jobs yet. Press "Scan new jobs" to start.' }));
+  $('#list').scrollTop = scroll;
+  const hours = (stats.words_read ?? 0) / 240 / 60;
+  $('#stats').textContent = stats.read_by_ai ? `The AI read ${Number(stats.words_read).toLocaleString('en-US')} words in ${Number(stats.model_seconds).toLocaleString('en-US')} s. At 240 words a minute, that is ${hours < 1 ? `${Math.round(hours * 60)} min` : `${hours.toFixed(1)} h`} of reading.` : '';
+}
+async function load() {
+  try {
+    const r = await fetch('api/jobs'); if (!r.ok) throw 0;
+    const next = await r.json(), before = data.jobs.length;
+    data = { jobs: next.jobs ?? [], stats: next.stats ?? {} };
+    if (data.jobs.length !== before) lastChange = Date.now();
+    const busy = Date.now() < scanUntil && Date.now() - lastChange < 45000;
+    document.body.classList.toggle('scanning', busy); $('#scan').disabled = busy;
+    $('#status').textContent = busy ? `Reading the fine print… ${data.jobs.length} jobs so far` : `${data.jobs.length} open jobs checked against your profile`;
+    draw();
+  } catch { $('#status').textContent = 'n8n is not answering. Check that Docker is open.'; }
+  setTimeout(load, document.body.classList.contains('scanning') ? 1200 : 10000);
+}
+$('#scan').onclick = async () => {
+  $('#scan').disabled = true;
+  try {
+    if (!(await fetch('api/scan', { method: 'POST' })).ok) throw 0;
+    scanUntil = Date.now() + 15 * 60000; lastChange = Date.now(); document.body.classList.add('scanning'); $('#status').textContent = 'Looking for new jobs…';
+  } catch { $('#scan').disabled = false; $('#status').textContent = 'The scan could not start. Check that n8n is running.'; }
+};
+load();
+</script>
+</html>

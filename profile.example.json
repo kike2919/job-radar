@@ -1,0 +1,8 @@
+{
+  "country": "Panama",
+  "regions": ["latam", "latin america", "central america", "americas", "worldwide", "anywhere", "global", "latinoamérica", "latinoamerica", "américa latina", "amer"],
+  "years": 3,
+  "languages": ["english", "spanish"],
+  "min_monthly_usd": 2000,
+  "skills": ["python", "java", "c++", "sql", "postgres", "postgresql", "rest", "api", "webhook", "docker", "container", "ci/cd", "github", "git", "cloud", "backend", "n8n", "workflow", "llm", "large language model", "generative ai", "agent", "mcp", "prompt", "ollama", "claude", "function calling", "tool calling", "eval", "n8n automation", "automation", "agentic", "evaluation", "github actions"]
+}
